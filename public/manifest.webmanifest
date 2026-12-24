@@ -1,0 +1,23 @@
+{
+  "id": "./",
+  "name": "KARINO-TA",
+  "short_name": "KARINO",
+  "description": "مدیریت هوشمند زندگی و کسب‌وکار",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090a0c",
+  "theme_color": "#090a0c",
+  "categories": ["productivity", "business", "utilities"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
