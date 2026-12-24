@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KARINO-TA</string>
+    <string name="title_activity_main">KARINO-TA</string>
+    <string name="package_name">com.karino.ta</string>
+    <string name="custom_url_scheme">com.karino.ta</string>
+</resources>
