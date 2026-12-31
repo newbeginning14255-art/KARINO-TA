@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from "react";
 import { useLanguage } from "./i18n/LanguageContext";
 
@@ -10,6 +11,7 @@ import ProjectsPage from "./modules/projects/ProjectsPage";
 import NotesPage from "./modules/notes/NotesPage";
 import ReportsPage from "./modules/reports/ReportsPage";
 import SettingsPage from "./modules/settings/SettingsPage";
+import RemindersPage from "./modules/reminders/RemindersPage";
 
 import {
   isMasterPasswordConfigured,
@@ -43,6 +45,7 @@ const menuKeys = [
   "projects",
   "notes",
   "reports",
+  "reminders",
   "settings",
 ] as const;
 
@@ -528,12 +531,14 @@ function App() {
     event.preventDefault();
     setError("");
 
-    if (!recoveryInput.trim()) {
+    const recoveryKeyValue = recoveryInput.trim();
+
+    if (!recoveryKeyValue) {
       setError(rt.emptyKey);
       return;
     }
 
-    if (newPassword.length < 12) {
+    if (newPassword.length < 12 || newPassword.length > 1024) {
       setError(rt.shortPassword);
       return;
     }
@@ -547,22 +552,28 @@ function App() {
       setLoading(true);
 
       const isValidRecoveryKey =
-        await verifyRecoveryKey(recoveryInput.trim());
+        await verifyRecoveryKey(recoveryKeyValue);
 
       if (!isValidRecoveryKey) {
         setError(rt.invalidKey);
         return;
       }
 
+      // ابتدا کلید رمزگذاری اطلاعات بازیابی و اعتبارسنجی می‌شود.
       await restoreDataKeyWithRecovery(
-        recoveryInput.trim(),
+        recoveryKeyValue,
         newPassword
       );
 
-      await recoverMasterPassword(
-        recoveryInput.trim(),
+      // سپس رمز اصلی تغییر می‌کند.
+      const passwordRecovered = await recoverMasterPassword(
+        recoveryKeyValue,
         newPassword
       );
+
+      if (!passwordRecovered) {
+        throw new Error("Master password recovery failed.");
+      }
 
       setPassword("");
       setConfirmPassword("");
@@ -571,9 +582,14 @@ function App() {
       setConfirmNewPassword("");
       setError("");
 
+      setDashboardTasks([]);
+      setDashboardEvents([]);
+      setDashboardError("");
+
       setAuthMode("unlocked");
       setActiveTab("dashboard");
-    } catch {
+    } catch (err) {
+      console.error("Password recovery failed:", err);
       setError(rt.failed);
     } finally {
       setLoading(false);
@@ -1004,6 +1020,8 @@ function App() {
             <ReportsPage language={language} />
           ) : activeTab === "settings" ? (
             <SettingsPage language={language} />
+          ) : activeTab === "reminders" ? (
+            <RemindersPage />
           ) : activeTab === "dashboard" ? (
             <>
               <div className="hero">

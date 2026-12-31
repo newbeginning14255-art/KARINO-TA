@@ -271,9 +271,37 @@ function FinancePage({ language }: FinancePageProps) {
     }
   }
 
+  // بارگذاری اولیه اطلاعات به‌صورت غیرهم‌زمان
+  // و جلوگیری از به‌روزرسانی کامپوننت پس از خروج از صفحه.
   useEffect(() => {
-    void loadTransactions();
-  }, []);
+    let active = true;
+
+    async function loadInitialTransactions() {
+      try {
+        const data = await getTransactions();
+
+        if (active) {
+          setTransactions(
+            [...data].sort((a, b) => b.date.localeCompare(a.date))
+          );
+        }
+      } catch {
+        if (active) {
+          setError(t.loadError);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialTransactions();
+
+    return () => {
+      active = false;
+    };
+  }, [t.loadError]);
 
   const monthlyTransactions = useMemo(
     () =>

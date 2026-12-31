@@ -1,3 +1,4 @@
+
 import {
   createContext,
   useContext,
@@ -53,6 +54,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// این هوک عمداً در کنار Provider صادر شده است.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useLanguage() {
   const context = useContext(LanguageContext);
 

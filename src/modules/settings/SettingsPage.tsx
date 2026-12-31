@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useLanguage } from "../../i18n/LanguageContext";
@@ -277,21 +278,23 @@ export default function SettingsPage({ language }: Props) {
   const [message, setMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [updateState, setUpdateState] = useState<UpdateState>("idle");
-  const [updateVersion, setUpdateVersion] = useState("");
-  const [updateProgress, setUpdateProgress] = useState(0);
-  const [updateNotice, setUpdateNotice] = useState("");
-
   const updaterApi = (
     window as Window & { karinoUpdater?: UpdaterApi }
   ).karinoUpdater;
+
+  const [updateState, setUpdateState] = useState<UpdateState>(
+    () => updaterApi ? "idle" : "unavailable"
+  );
+
+  const [updateVersion, setUpdateVersion] = useState("");
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updateNotice, setUpdateNotice] = useState("");
 
   const configured = isMasterPasswordConfigured();
   const unlocked = isSessionUnlocked();
 
   useEffect(() => {
     if (!updaterApi) {
-      setUpdateState("unavailable");
       return;
     }
 

@@ -140,6 +140,7 @@ export default function NotesPage({ language }: Props) {
     try {
       setLoading(true);
       setError("");
+
       const result = await getNotes();
 
       setNotes(
@@ -155,8 +156,36 @@ export default function NotesPage({ language }: Props) {
   }
 
   useEffect(() => {
-    void loadNotes();
-  }, []);
+    let active = true;
+
+    async function loadInitialNotes() {
+      try {
+        const result = await getNotes();
+
+        if (active) {
+          setNotes(
+            [...result].sort((a, b) =>
+              b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id
+            )
+          );
+        }
+      } catch {
+        if (active) {
+          setError(t.error);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialNotes();
+
+    return () => {
+      active = false;
+    };
+  }, [t.error]);
 
   const filteredNotes = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -226,8 +255,10 @@ export default function NotesPage({ language }: Props) {
     try {
       setSaving(true);
       setError("");
+
       await saveNote(note);
       await loadNotes();
+
       resetForm();
     } catch {
       setError(t.error);
@@ -241,6 +272,7 @@ export default function NotesPage({ language }: Props) {
 
     try {
       setError("");
+
       await deleteNote(id);
       setNotes(current => current.filter(note => note.id !== id));
 

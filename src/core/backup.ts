@@ -1,3 +1,4 @@
+
 import {
   encryptText,
   decryptText,
@@ -5,6 +6,7 @@ import {
   importDataKey,
   type EncryptedData,
   type DataEncryptedData,
+  type DataKey,
 } from "./security/security";
 
 import { getSessionPassword } from "./security/auth";
@@ -20,9 +22,17 @@ const BACKUP_FORMAT = "KARINO-TA-ENCRYPTED-BACKUP";
 const BACKUP_VERSION = 1;
 const MAX_BACKUP_SIZE = 50 * 1024 * 1024;
 
+const OLD_TASKS_KEY = "encrypted_tasks";
 const DATA_KEY_PASSWORD_KEY = "data_key_password";
 const DATA_KEY_RECOVERY_KEY = "data_key_recovery";
-const OLD_TASKS_KEY = "encrypted_tasks";
+const NEW_TASKS_KEY = "encrypted_tasks_v2";
+const CALENDAR_EVENTS_KEY = "encrypted_calendar_events_v1";
+const GOALS_KEY = "encrypted_goals_v1";
+const HABITS_KEY = "encrypted_habits_v1";
+const FINANCE_KEY = "encrypted_finance_transactions_v1";
+const PROJECTS_KEY = "encrypted_projects_v1";
+const NOTES_KEY = "encrypted_notes_v1";
+const REMINDERS_KEY = "encrypted_reminders_v1";
 
 type BackupPayload = {
   format: string;
@@ -44,6 +54,70 @@ type SecureRecord = {
   key: string;
   encrypted?: EncryptedData;
   encryptedData?: DataEncryptedData;
+};
+
+type StoredTask = {
+  id: number;
+  title: string;
+  completed: boolean;
+  dueDate?: string;
+};
+
+type CalendarEvent = {
+  id: number;
+  date: string;
+  title: string;
+  description: string;
+};
+
+type StoredGoal = {
+  id: number;
+  title: string;
+  description: string;
+  targetDate?: string;
+  progress: number;
+};
+
+type StoredHabit = {
+  id: number;
+  title: string;
+  description: string;
+  frequency: "daily" | "weekly";
+  weekdays: number[];
+  createdAt: string;
+  completions: string[];
+};
+
+type StoredTransaction = {
+  id: number;
+  type: "income" | "expense";
+  amount: number;
+  currency: string;
+  category: string;
+  description: string;
+  date: string;
+};
+
+type StoredProject = {
+  id: number;
+  title: string;
+  description: string;
+  status: "not_started" | "in_progress" | "paused" | "completed";
+  priority: "low" | "medium" | "high";
+  startDate?: string;
+  endDate?: string;
+  progress: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type StoredNote = {
+  id: number;
+  title: string;
+  content: string;
+  category: "general" | "work" | "personal" | "ideas";
+  createdAt: string;
+  updatedAt: string;
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -77,6 +151,17 @@ function isDataEncryptedData(
   );
 }
 
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+  const date = new Date(`${value}T12:00:00`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -93,17 +178,19 @@ function openDatabase(): Promise<IDBDatabase> {
         return;
       }
 
+      db.onversionchange = () => db.close();
+
       resolve(db);
     };
 
     request.onerror = () => {
       reject(
-        request.error ?? new Error("Could not open database.")
+        request.error ?? new Error("باز کردن پایگاه داده ناموفق بود.")
       );
     };
 
     request.onblocked = () => {
-      reject(new Error("Database access is blocked."));
+      reject(new Error("دسترسی به پایگاه داده مسدود شده است."));
     };
   });
 }
@@ -116,13 +203,13 @@ function transactionDone(
 
     transaction.onerror = () => {
       reject(
-        transaction.error ?? new Error("Database transaction failed.")
+        transaction.error ?? new Error("تراکنش پایگاه داده ناموفق بود.")
       );
     };
 
     transaction.onabort = () => {
       reject(
-        transaction.error ?? new Error("Database transaction was aborted.")
+        transaction.error ?? new Error("تراکنش پایگاه داده لغو شد.")
       );
     };
   });
@@ -134,7 +221,7 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 
     request.onerror = () => {
       reject(
-        request.error ?? new Error("Database request failed.")
+        request.error ?? new Error("خواندن اطلاعات پایگاه داده ناموفق بود.")
       );
     };
   });
@@ -150,14 +237,400 @@ function getPassword(): string {
   return password;
 }
 
-function validateTaskRecord(value: unknown): boolean {
+// ==========================================
+// DATA VALIDATION
+// ==========================================
+
+function validateTaskRecord(value: unknown): value is StoredTask {
   if (!isObject(value)) return false;
 
   return (
     Number.isSafeInteger(value.id) &&
-    (value.id as number) >= 0
+    (value.id as number) >= 0 &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 500 &&
+    typeof value.completed === "boolean" &&
+    (
+      value.dueDate === undefined ||
+      (
+        typeof value.dueDate === "string" &&
+        isValidDate(value.dueDate)
+      )
+    )
   );
 }
+
+function validateTasks(value: unknown): StoredTask[] {
+  if (!Array.isArray(value) || !value.every(validateTaskRecord)) {
+    throw new Error("اطلاعات وظایف معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const task of value) {
+    if (ids.has(task.id)) {
+      throw new Error("شناسه تکراری در وظایف وجود دارد.");
+    }
+
+    ids.add(task.id);
+  }
+
+  return value;
+}
+
+function validateCalendarEvent(value: unknown): value is CalendarEvent {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    typeof value.date === "string" &&
+    isValidDate(value.date) &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 200 &&
+    typeof value.description === "string" &&
+    value.description.length <= 2000
+  );
+}
+
+function validateCalendarEvents(value: unknown): CalendarEvent[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(validateCalendarEvent)
+  ) {
+    throw new Error("اطلاعات رویدادهای تقویم معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const event of value) {
+    if (ids.has(event.id)) {
+      throw new Error("شناسه تکراری در رویدادهای تقویم وجود دارد.");
+    }
+
+    ids.add(event.id);
+  }
+
+  return value;
+}
+
+function validateGoal(value: unknown): value is StoredGoal {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 200 &&
+    typeof value.description === "string" &&
+    value.description.length <= 2000 &&
+    Number.isInteger(value.progress) &&
+    (value.progress as number) >= 0 &&
+    (value.progress as number) <= 100 &&
+    (
+      value.targetDate === undefined ||
+      (
+        typeof value.targetDate === "string" &&
+        isValidDate(value.targetDate)
+      )
+    )
+  );
+}
+
+function validateGoals(value: unknown): StoredGoal[] {
+  if (!Array.isArray(value) || !value.every(validateGoal)) {
+    throw new Error("اطلاعات اهداف معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const goal of value) {
+    if (ids.has(goal.id)) {
+      throw new Error("شناسه تکراری در اهداف وجود دارد.");
+    }
+
+    ids.add(goal.id);
+  }
+
+  return value;
+}
+
+function validateHabit(value: unknown): value is StoredHabit {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 200 &&
+    typeof value.description === "string" &&
+    value.description.length <= 1000 &&
+    (value.frequency === "daily" || value.frequency === "weekly") &&
+    Array.isArray(value.weekdays) &&
+    value.weekdays.every(
+      day =>
+        Number.isInteger(day) &&
+        (day as number) >= 0 &&
+        (day as number) <= 6
+    ) &&
+    new Set(value.weekdays).size === value.weekdays.length &&
+    (
+      value.frequency !== "weekly" ||
+      value.weekdays.length > 0
+    ) &&
+    typeof value.createdAt === "string" &&
+    isValidDate(value.createdAt) &&
+    Array.isArray(value.completions) &&
+    value.completions.every(
+      date => typeof date === "string" && isValidDate(date)
+    ) &&
+    new Set(value.completions).size === value.completions.length
+  );
+}
+
+function validateHabits(value: unknown): StoredHabit[] {
+  if (!Array.isArray(value) || !value.every(validateHabit)) {
+    throw new Error("اطلاعات عادت‌ها معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const habit of value) {
+    if (ids.has(habit.id)) {
+      throw new Error("شناسه تکراری در عادت‌ها وجود دارد.");
+    }
+
+    ids.add(habit.id);
+  }
+
+  return value;
+}
+
+function validateTransaction(
+  value: unknown
+): value is StoredTransaction {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    (value.type === "income" || value.type === "expense") &&
+    Number.isSafeInteger(value.amount) &&
+    (value.amount as number) > 0 &&
+    typeof value.currency === "string" &&
+    value.currency.trim().length > 0 &&
+    value.currency.length <= 12 &&
+    typeof value.category === "string" &&
+    value.category.trim().length > 0 &&
+    value.category.length <= 100 &&
+    typeof value.description === "string" &&
+    value.description.length <= 1000 &&
+    typeof value.date === "string" &&
+    isValidDate(value.date)
+  );
+}
+
+function validateTransactions(value: unknown): StoredTransaction[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(validateTransaction)
+  ) {
+    throw new Error("اطلاعات تراکنش‌های مالی معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const transaction of value) {
+    if (ids.has(transaction.id)) {
+      throw new Error("شناسه تکراری در تراکنش‌های مالی وجود دارد.");
+    }
+
+    ids.add(transaction.id);
+  }
+
+  return value;
+}
+
+function validateProject(value: unknown): value is StoredProject {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 200 &&
+    typeof value.description === "string" &&
+    value.description.length <= 3000 &&
+    ["not_started", "in_progress", "paused", "completed"].includes(
+      value.status as string
+    ) &&
+    ["low", "medium", "high"].includes(value.priority as string) &&
+    Number.isInteger(value.progress) &&
+    (value.progress as number) >= 0 &&
+    (value.progress as number) <= 100 &&
+    (
+      value.startDate === undefined ||
+      (
+        typeof value.startDate === "string" &&
+        isValidDate(value.startDate)
+      )
+    ) &&
+    (
+      value.endDate === undefined ||
+      (
+        typeof value.endDate === "string" &&
+        isValidDate(value.endDate)
+      )
+    ) &&
+    (
+      !value.startDate ||
+      !value.endDate ||
+      (
+        typeof value.startDate === "string" &&
+        typeof value.endDate === "string" &&
+        value.endDate >= value.startDate
+      )
+    ) &&
+    typeof value.createdAt === "string" &&
+    isValidDate(value.createdAt) &&
+    typeof value.updatedAt === "string" &&
+    isValidDate(value.updatedAt)
+  );
+}
+
+function validateProjects(value: unknown): StoredProject[] {
+  if (!Array.isArray(value) || !value.every(validateProject)) {
+    throw new Error("اطلاعات پروژه‌ها معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const project of value) {
+    if (ids.has(project.id)) {
+      throw new Error("شناسه تکراری در پروژه‌ها وجود دارد.");
+    }
+
+    ids.add(project.id);
+  }
+
+  return value;
+}
+
+function validateNote(value: unknown): value is StoredNote {
+  if (!isObject(value)) return false;
+
+  return (
+    Number.isSafeInteger(value.id) &&
+    (value.id as number) >= 0 &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    value.title.length <= 200 &&
+    typeof value.content === "string" &&
+    value.content.length <= 10000 &&
+    ["general", "work", "personal", "ideas"].includes(
+      value.category as string
+    ) &&
+    typeof value.createdAt === "string" &&
+    isValidDate(value.createdAt) &&
+    typeof value.updatedAt === "string" &&
+    isValidDate(value.updatedAt)
+  );
+}
+
+function validateNotes(value: unknown): StoredNote[] {
+  if (!Array.isArray(value) || !value.every(validateNote)) {
+    throw new Error("اطلاعات یادداشت‌ها معتبر نیست.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const note of value) {
+    if (ids.has(note.id)) {
+      throw new Error("شناسه تکراری در یادداشت‌ها وجود دارد.");
+    }
+
+    ids.add(note.id);
+  }
+
+  return value;
+}
+
+// ==========================================
+// REMINDERS BACKUP VALIDATION - KARINO
+// ==========================================
+
+type StoredReminder = {
+  id: number;
+  title: string;
+  description: string;
+  date: string;
+  time: string;
+  kind: "reminder" | "alarm";
+  repeat: "none" | "daily" | "weekly";
+  enabled: boolean;
+  snoozeMinutes: number;
+  createdAt: string;
+};
+
+function validateReminders(value: unknown): StoredReminder[] {
+  if (!Array.isArray(value)) {
+    throw new Error("Invalid reminders data.");
+  }
+
+  const ids = new Set<number>();
+
+  for (const entry of value) {
+    if (!isObject(entry)) {
+      throw new Error("Invalid reminder.");
+    }
+
+    const item = entry as Record<string, unknown>;
+
+    const validDate =
+      typeof item.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(item.date) &&
+      !Number.isNaN(Date.parse(`${item.date}T00:00:00`));
+
+    const validTime =
+      typeof item.time === "string" &&
+      /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time);
+
+    if (
+      !Number.isSafeInteger(item.id) ||
+      (item.id as number) < 0 ||
+      ids.has(item.id as number) ||
+      typeof item.title !== "string" ||
+      item.title.trim().length === 0 ||
+      item.title.length > 200 ||
+      typeof item.description !== "string" ||
+      item.description.length > 1000 ||
+      !validDate ||
+      !validTime ||
+      (item.kind !== "reminder" && item.kind !== "alarm") ||
+      (item.repeat !== "none" &&
+        item.repeat !== "daily" &&
+        item.repeat !== "weekly") ||
+      typeof item.enabled !== "boolean" ||
+      ![5, 10, 15, 30].includes(item.snoozeMinutes as number) ||
+      typeof item.createdAt !== "string" ||
+      Number.isNaN(Date.parse(item.createdAt))
+    ) {
+      throw new Error("Invalid reminder data.");
+    }
+
+    ids.add(item.id as number);
+  }
+
+  return value as StoredReminder[];
+}
+// ==========================================
+// BACKUP PAYLOAD VALIDATION
+// ==========================================
 
 function validateBackupPayload(value: unknown): BackupPayload {
   if (!isObject(value)) {
@@ -181,23 +654,23 @@ function validateBackupPayload(value: unknown): BackupPayload {
     throw new Error("اطلاعات فایل پشتیبان ناقص است.");
   }
 
-  const taskIds = new Set<number>();
-
-  for (const task of tasks) {
-    if (!validateTaskRecord(task)) {
-      throw new Error("اطلاعات وظایف در فایل پشتیبان معتبر نیست.");
-    }
-
-    const id = (task as Record<string, unknown>).id as number;
-
-    if (taskIds.has(id)) {
-      throw new Error("شناسه تکراری در اطلاعات وظایف پیدا شد.");
-    }
-
-    taskIds.add(id);
-  }
+  validateTasks(tasks);
 
   const secureKeys = new Set<string>();
+
+  const allowedKeys = new Set([
+    OLD_TASKS_KEY,
+    DATA_KEY_PASSWORD_KEY,
+    DATA_KEY_RECOVERY_KEY,
+    NEW_TASKS_KEY,
+    CALENDAR_EVENTS_KEY,
+    GOALS_KEY,
+    HABITS_KEY,
+    FINANCE_KEY,
+    PROJECTS_KEY,
+    NOTES_KEY,
+    REMINDERS_KEY,
+  ]);
 
   for (const record of secureData) {
     if (
@@ -207,6 +680,10 @@ function validateBackupPayload(value: unknown): BackupPayload {
       record.key.length > 200
     ) {
       throw new Error("اطلاعات رکوردهای رمزگذاری‌شده معتبر نیست.");
+    }
+
+    if (!allowedKeys.has(record.key)) {
+      throw new Error("رکورد ناشناخته در فایل پشتیبان پیدا شد.");
     }
 
     if (secureKeys.has(record.key)) {
@@ -232,6 +709,26 @@ function validateBackupPayload(value: unknown): BackupPayload {
     ) {
       throw new Error("ساختار اطلاعات رمزگذاری‌شده معتبر نیست.");
     }
+
+    if (
+      (
+        record.key === DATA_KEY_PASSWORD_KEY ||
+        record.key === DATA_KEY_RECOVERY_KEY ||
+        record.key === OLD_TASKS_KEY
+      ) &&
+      !hasEncrypted
+    ) {
+      throw new Error("نوع رمزگذاری رکورد با ساختار آن سازگار نیست.");
+    }
+
+    if (
+      record.key !== DATA_KEY_PASSWORD_KEY &&
+      record.key !== DATA_KEY_RECOVERY_KEY &&
+      record.key !== OLD_TASKS_KEY &&
+      !hasEncryptedData
+    ) {
+      throw new Error("نوع رمزگذاری ماژول معتبر نیست.");
+    }
   }
 
   if (!secureKeys.has(DATA_KEY_PASSWORD_KEY)) {
@@ -240,6 +737,10 @@ function validateBackupPayload(value: unknown): BackupPayload {
 
   return value as unknown as BackupPayload;
 }
+
+// ==========================================
+// ENCRYPTED RECORD VALIDATION
+// ==========================================
 
 async function validateEncryptedRecords(
   payload: BackupPayload,
@@ -255,7 +756,7 @@ async function validateEncryptedRecords(
     throw new Error("کلید اصلی اطلاعات معتبر نیست.");
   }
 
-  let dataKey;
+  let dataKey: DataKey;
 
   try {
     const exportedKey = await decryptText(
@@ -284,66 +785,75 @@ async function validateEncryptedRecords(
     }
 
     if (record.key === OLD_TASKS_KEY) {
-      if (!record.encrypted) {
-        throw new Error("ساختار وظایف قدیمی معتبر نیست.");
-      }
-
-      try {
-        const decrypted = await decryptText(
-          record.encrypted,
-          password
-        );
-
-        const parsed: unknown = JSON.parse(decrypted);
-
-        if (
-          !Array.isArray(parsed) ||
-          !parsed.every(validateTaskRecord)
-        ) {
-          throw new Error("Invalid legacy tasks.");
-        }
-      } catch {
-        throw new Error(
-          "اطلاعات وظایف قدیمی در نسخه پشتیبان معتبر نیست."
-        );
-      }
-
+      // Legacy tasks are retained only for backward compatibility.
+      // Their encryption may use an older password.
+      // Current tasks are validated through NEW_TASKS_KEY using DataKey.
       continue;
     }
 
-    if (record.encryptedData) {
-      try {
-        const decrypted = await decryptWithDataKey(
-          record.encryptedData,
-          dataKey
-        );
-
-        const parsed: unknown = JSON.parse(decrypted);
-
-        if (!Array.isArray(parsed)) {
-          throw new Error("Invalid encrypted module data.");
-        }
-      } catch {
-        throw new Error(
-          `اطلاعات بخش ${record.key} قابل بازیابی نیست.`
-        );
-      }
-
-      continue;
+    if (!record.encryptedData) {
+      throw new Error("اطلاعات رمزگذاری‌شده یک ماژول ناقص است.");
     }
 
-    if (record.encrypted) {
+    try {
+      const decrypted = await decryptWithDataKey(
+        record.encryptedData,
+        dataKey
+      );
+
+      const parsed: unknown = JSON.parse(decrypted);
+
+      switch (record.key) {
+        case NEW_TASKS_KEY:
+          validateTasks(parsed);
+          break;
+
+        case CALENDAR_EVENTS_KEY:
+          validateCalendarEvents(parsed);
+          break;
+
+        case GOALS_KEY:
+          validateGoals(parsed);
+          break;
+
+        case HABITS_KEY:
+          validateHabits(parsed);
+          break;
+
+        case FINANCE_KEY:
+          validateTransactions(parsed);
+          break;
+
+        case PROJECTS_KEY:
+          validateProjects(parsed);
+          break;
+
+        case NOTES_KEY:
+          validateNotes(parsed);
+          break;
+
+        case REMINDERS_KEY:
+          validateReminders(parsed);
+          break;
+
+        default:
+          throw new Error("ماژول رمزگذاری‌شده ناشناخته است.");
+      }
+    } catch {
       throw new Error(
-        `نوع رمزگذاری رکورد ${record.key} پشتیبانی نمی‌شود.`
+        `اطلاعات بخش ${record.key} قابل بازیابی نیست یا ساختار آن معتبر نیست.`
       );
     }
   }
 }
 
+// ==========================================
+// EXPORT BACKUP
+// ==========================================
+
 export async function exportEncryptedBackup(): Promise<string> {
   const password = getPassword();
 
-  // Ensure the application data key has been initialized.
   await getTasks();
 
   const db = await openDatabase();
@@ -381,6 +891,9 @@ export async function exportEncryptedBackup(): Promise<string> {
       },
     };
 
+    validateBackupPayload(payload);
+    await validateEncryptedRecords(payload, password);
+
     const encrypted = await encryptText(
       JSON.stringify(payload),
       password
@@ -397,6 +910,10 @@ export async function exportEncryptedBackup(): Promise<string> {
     db.close();
   }
 }
+
+// ==========================================
+// IMPORT BACKUP
+// ==========================================
 
 export async function importEncryptedBackup(
   backupText: string
@@ -451,7 +968,7 @@ export async function importEncryptedBackup(
 
   const payload = validateBackupPayload(parsed);
 
-  // Validate all encrypted records before touching current data.
+  // Validate all current encrypted records before touching current data.
   await validateEncryptedRecords(payload, password);
 
   const db = await openDatabase();
@@ -483,7 +1000,8 @@ export async function importEncryptedBackup(
     throw new Error(
       error instanceof Error
         ? `بازیابی انجام نشد: ${error.message}`
-        : "بازیابی نسخه پشتیبان انجام نشد."
+        : "بازیابی نسخه پشتیبان انجام نشد.",
+      { cause: error }
     );
   } finally {
     db.close();

@@ -1,5 +1,4 @@
-﻿
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import type { Language } from "../../i18n/translations";
 import {
   getTasks,
@@ -51,14 +50,10 @@ const translations = {
     balance: "مانده",
     noFinance: "هنوز تراکنش مالی ثبت نشده است.",
     noData: "اطلاعاتی برای نمایش وجود ندارد.",
-    total: "مجموع",
-    progress: "پیشرفت",
     taskRate: "درصد انجام وظایف",
     projectStatus: "وضعیت پروژه‌ها",
     goalStatus: "وضعیت اهداف",
     currencyNote: "مبالغ هر ارز جداگانه محاسبه شده‌اند.",
-    events: "رویدادهای تقویم",
-    notes: "یادداشت‌ها",
     notStarted: "شروع‌نشده",
     inProgress: "در حال انجام",
     paused: "متوقف",
@@ -88,14 +83,10 @@ const translations = {
     balance: "Balance",
     noFinance: "No financial transactions yet.",
     noData: "No data available.",
-    total: "Total",
-    progress: "Progress",
     taskRate: "Task completion rate",
     projectStatus: "Project status",
     goalStatus: "Goal progress",
     currencyNote: "Each currency is calculated separately.",
-    events: "Calendar events",
-    notes: "Notes",
     notStarted: "Not started",
     inProgress: "In progress",
     paused: "Paused",
@@ -125,14 +116,10 @@ const translations = {
     balance: "الرصيد",
     noFinance: "لا توجد معاملات مالية بعد.",
     noData: "لا توجد بيانات للعرض.",
-    total: "الإجمالي",
-    progress: "التقدم",
     taskRate: "نسبة إنجاز المهام",
     projectStatus: "حالة المشاريع",
     goalStatus: "تقدم الأهداف",
     currencyNote: "يتم حساب كل عملة بشكل منفصل.",
-    events: "أحداث التقويم",
-    notes: "الملاحظات",
     notStarted: "لم يبدأ",
     inProgress: "قيد التنفيذ",
     paused: "متوقف",
@@ -143,16 +130,35 @@ const translations = {
 
 function formatNumber(value: number, language: Language): string {
   return new Intl.NumberFormat(
-    language === "fa" ? "fa-IR" : language === "ar" ? "ar" : "en"
+    language === "fa" ? "fa-IR" : language === "ar" ? "ar" : "en",
   ).format(value);
 }
 
 function formatMoney(
   value: number,
   currency: string,
-  language: Language
+  language: Language,
 ): string {
   return `${formatNumber(value, language)} ${currency}`;
+}
+
+async function fetchReportData(): Promise<ReportData> {
+  const [tasks, goals, habits, projects, transactions] =
+    await Promise.all([
+      getTasks(),
+      getGoals(),
+      getHabits(),
+      getProjects(),
+      getTransactions(),
+    ]);
+
+  return {
+    tasks,
+    goals,
+    habits,
+    projects,
+    transactions,
+  };
 }
 
 export default function ReportsPage({ language }: Props) {
@@ -161,83 +167,89 @@ export default function ReportsPage({ language }: Props) {
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-
-  async function loadReports() {
-    setLoading(true);
-    setError(false);
-
-    try {
-      const [tasks, goals, habits, projects, transactions] =
-        await Promise.all([
-          getTasks(),
-          getGoals(),
-          getHabits(),
-          getProjects(),
-          getTransactions(),
-        ]);
-
-      setData({
-        tasks,
-        goals,
-        habits,
-        projects,
-        transactions,
-      });
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
+
+    async function loadReports() {
+      setLoading(true);
+      setError(false);
+
+      try {
+        const reportData = await fetchReportData();
+
+        if (active) {
+          setData(reportData);
+        }
+      } catch {
+        if (active) {
+          setError(true);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
     void loadReports();
-  }, []);
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
 
   const statistics = useMemo(() => {
     if (!data) return null;
 
     const completedTasks = data.tasks.filter(
-      task => task.completed
+      (task) => task.completed,
     ).length;
 
     const pendingTasks = data.tasks.length - completedTasks;
 
     const averageGoalProgress = data.goals.length
       ? Math.round(
-          data.goals.reduce((sum, goal) => sum + goal.progress, 0) /
-            data.goals.length
+          data.goals.reduce(
+            (sum, goal) => sum + goal.progress,
+            0,
+          ) / data.goals.length,
         )
       : 0;
 
     const habitRecords = data.habits.reduce(
       (sum, habit) => sum + habit.completions.length,
-      0
+      0,
     );
 
     const activeProjects = data.projects.filter(
-      project => project.status === "in_progress"
+      (project) => project.status === "in_progress",
     ).length;
 
     const completedProjects = data.projects.filter(
-      project => project.status === "completed"
+      (project) => project.status === "completed",
     ).length;
 
     const currencies = Array.from(
-      new Set(data.transactions.map(transaction => transaction.currency))
+      new Set(
+        data.transactions.map(
+          (transaction) => transaction.currency,
+        ),
+      ),
     );
 
-    const finance = currencies.map(currency => {
-      const transactions = data.transactions.filter(
-        transaction => transaction.currency === currency
+    const finance = currencies.map((currency) => {
+      const currencyTransactions = data.transactions.filter(
+        (transaction) => transaction.currency === currency,
       );
 
-      const income = transactions
-        .filter(transaction => transaction.type === "income")
+      const income = currencyTransactions
+        .filter((transaction) => transaction.type === "income")
         .reduce((sum, transaction) => sum + transaction.amount, 0);
 
-      const expense = transactions
-        .filter(transaction => transaction.type === "expense")
+      const expense = currencyTransactions
+        .filter((transaction) => transaction.type === "expense")
         .reduce((sum, transaction) => sum + transaction.amount, 0);
 
       return {
@@ -252,7 +264,9 @@ export default function ReportsPage({ language }: Props) {
       completedTasks,
       pendingTasks,
       taskRate: data.tasks.length
-        ? Math.round((completedTasks / data.tasks.length) * 100)
+        ? Math.round(
+            (completedTasks / data.tasks.length) * 100,
+          )
         : 0,
       averageGoalProgress,
       habitRecords,
@@ -281,7 +295,7 @@ export default function ReportsPage({ language }: Props) {
       >
         <div className="reports-error">
           <p>{t.error}</p>
-          <button onClick={() => void loadReports()}>
+          <button onClick={() => setRefreshKey((value) => value + 1)}>
             {t.retry}
           </button>
         </div>
@@ -293,21 +307,19 @@ export default function ReportsPage({ language }: Props) {
     {
       label: t.notStarted,
       count: data.projects.filter(
-        item => item.status === "not_started"
+        (item) => item.status === "not_started",
       ).length,
       className: "not-started",
     },
     {
       label: t.inProgress,
-      count: data.projects.filter(
-        item => item.status === "in_progress"
-      ).length,
+      count: statistics.activeProjects,
       className: "in-progress",
     },
     {
       label: t.paused,
       count: data.projects.filter(
-        item => item.status === "paused"
+        (item) => item.status === "paused",
       ).length,
       className: "paused",
     },
@@ -334,7 +346,7 @@ export default function ReportsPage({ language }: Props) {
 
         <button
           className="reports-refresh"
-          onClick={() => void loadReports()}
+          onClick={() => setRefreshKey((value) => value + 1)}
         >
           ↻ {t.refresh}
         </button>
@@ -432,7 +444,7 @@ export default function ReportsPage({ language }: Props) {
             <p className="report-empty">{t.noData}</p>
           )}
 
-          {data.goals.map(goal => (
+          {data.goals.map((goal) => (
             <article className="report-list-item" key={goal.id}>
               <div className="report-list-heading">
                 <strong>{goal.title}</strong>
@@ -460,7 +472,7 @@ export default function ReportsPage({ language }: Props) {
             <p className="report-empty">{t.noData}</p>
           )}
 
-          {projectStatuses.map(status => (
+          {projectStatuses.map((status) => (
             <div
               className="report-detail-row"
               key={status.className}
@@ -479,7 +491,7 @@ export default function ReportsPage({ language }: Props) {
         </div>
 
         <div className="report-list">
-          {data.projects.map(project => (
+          {data.projects.map((project) => (
             <article
               className="report-list-item"
               key={project.id}
@@ -516,7 +528,7 @@ export default function ReportsPage({ language }: Props) {
             </p>
 
             <div className="report-finance-grid">
-              {statistics.finance.map(item => (
+              {statistics.finance.map((item) => (
                 <article
                   className="report-finance-card"
                   key={item.currency}
@@ -529,7 +541,7 @@ export default function ReportsPage({ language }: Props) {
                       {formatMoney(
                         item.income,
                         item.currency,
-                        language
+                        language,
                       )}
                     </strong>
                   </div>
@@ -540,7 +552,7 @@ export default function ReportsPage({ language }: Props) {
                       {formatMoney(
                         item.expense,
                         item.currency,
-                        language
+                        language,
                       )}
                     </strong>
                   </div>
@@ -551,7 +563,7 @@ export default function ReportsPage({ language }: Props) {
                       {formatMoney(
                         item.balance,
                         item.currency,
-                        language
+                        language,
                       )}
                     </strong>
                   </div>

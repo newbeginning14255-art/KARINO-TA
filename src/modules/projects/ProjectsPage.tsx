@@ -257,8 +257,32 @@ export default function ProjectsPage({ language }: Props) {
   }
 
   useEffect(() => {
-    void loadProjects();
-  }, []);
+    let active = true;
+
+    async function loadInitialProjects() {
+      try {
+        const result = await getProjects();
+
+        if (active) {
+          setProjects(result);
+        }
+      } catch {
+        if (active) {
+          setError(t.error);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialProjects();
+
+    return () => {
+      active = false;
+    };
+  }, [t.error]);
 
   const filteredProjects = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();

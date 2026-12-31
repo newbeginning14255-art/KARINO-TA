@@ -48,3 +48,6 @@ lerna-debug.log*
 # Operating system
 Thumbs.db
 Desktop.ini
+src/core/storage.ts.backup.txt
+
+src/App.tsx.backup-20261230-205520

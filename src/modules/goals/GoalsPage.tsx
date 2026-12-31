@@ -106,7 +106,6 @@ function todayISO(): string {
 
 function formatDate(value: string, language: Language): string {
   const [year, month, day] = value.split("-").map(Number);
-
   const date = new Date(year, month - 1, day);
 
   const locale =
@@ -158,8 +157,32 @@ function GoalsPage({ language }: Props) {
   }
 
   useEffect(() => {
-    void loadGoals();
-  }, []);
+    let active = true;
+
+    async function loadInitialGoals() {
+      try {
+        const result = await getGoals();
+
+        if (active) {
+          setGoals(result);
+        }
+      } catch {
+        if (active) {
+          setError(text.error);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialGoals();
+
+    return () => {
+      active = false;
+    };
+  }, [text.error]);
 
   function resetForm() {
     setTitle("");
@@ -181,7 +204,9 @@ function GoalsPage({ language }: Props) {
     setNotice("");
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
 
     if (!title.trim()) {
@@ -219,7 +244,10 @@ function GoalsPage({ language }: Props) {
     try {
       setError("");
       await deleteGoal(id);
-      setGoals(current => current.filter(goal => goal.id !== id));
+
+      setGoals(current =>
+        current.filter(goal => goal.id !== id)
+      );
 
       if (editingId === id) {
         resetForm();
@@ -238,13 +266,17 @@ function GoalsPage({ language }: Props) {
   }
 
   const filteredGoals = goals.filter(goal => {
-    if (filter === "completed") return goal.progress === 100;
+    if (filter === "completed") {
+      return goal.progress === 100;
+    }
 
     if (filter === "active") {
       return goal.progress < 100 && !isOverdue(goal);
     }
 
-    if (filter === "overdue") return isOverdue(goal);
+    if (filter === "overdue") {
+      return isOverdue(goal);
+    }
 
     return true;
   });
@@ -263,8 +295,10 @@ function GoalsPage({ language }: Props) {
     goals.length === 0
       ? 0
       : Math.round(
-          goals.reduce((sum, goal) => sum + goal.progress, 0) /
-            goals.length
+          goals.reduce(
+            (sum, goal) => sum + goal.progress,
+            0
+          ) / goals.length
         );
 
   const styles = `
@@ -407,18 +441,22 @@ function GoalsPage({ language }: Props) {
           <span>{text.all}</span>
           <strong>{goals.length}</strong>
         </div>
+
         <div className="goals-stat">
           <span>{text.active}</span>
           <strong>{activeCount}</strong>
         </div>
+
         <div className="goals-stat">
           <span>{text.completed}</span>
           <strong>{completedCount}</strong>
         </div>
+
         <div className="goals-stat">
           <span>{text.overdue}</span>
           <strong>{overdueCount}</strong>
         </div>
+
         <div className="goals-stat">
           <span>{text.progress}</span>
           <strong>{averageProgress}%</strong>
@@ -438,7 +476,9 @@ function GoalsPage({ language }: Props) {
             required
           />
 
-          <label htmlFor="goal-description">{text.description}</label>
+          <label htmlFor="goal-description">
+            {text.description}
+          </label>
           <textarea
             id="goal-description"
             value={description}
@@ -455,7 +495,9 @@ function GoalsPage({ language }: Props) {
           />
 
           <div className="goals-progress-row">
-            <label htmlFor="goal-progress">{text.progress}</label>
+            <label htmlFor="goal-progress">
+              {text.progress}
+            </label>
             <strong>{progress}%</strong>
           </div>
 
@@ -466,13 +508,23 @@ function GoalsPage({ language }: Props) {
             max="100"
             step="1"
             value={progress}
-            onChange={event => setProgress(Number(event.target.value))}
+            onChange={event =>
+              setProgress(Number(event.target.value))
+            }
           />
 
-          <div className="goals-actions" style={{ display: "flex", gap: 9, marginTop: 18 }}>
+          <div
+            className="goals-actions"
+            style={{
+              display: "flex",
+              gap: 9,
+              marginTop: 18,
+            }}
+          >
             <button className="goals-button" type="submit">
               {text.save}
             </button>
+
             <button
               className="goals-button secondary"
               type="button"
@@ -485,16 +537,22 @@ function GoalsPage({ language }: Props) {
       )}
 
       <div className="goals-filters">
-        {(["all", "active", "completed", "overdue"] as const).map(item => (
-          <button
-            key={item}
-            type="button"
-            className={filter === item ? "goals-filter active" : "goals-filter"}
-            onClick={() => setFilter(item)}
-          >
-            {text[item]}
-          </button>
-        ))}
+        {(["all", "active", "completed", "overdue"] as const).map(
+          item => (
+            <button
+              key={item}
+              type="button"
+              className={
+                filter === item
+                  ? "goals-filter active"
+                  : "goals-filter"
+              }
+              onClick={() => setFilter(item)}
+            >
+              {text[item]}
+            </button>
+          )
+        )}
       </div>
 
       {loading ? (
@@ -529,7 +587,9 @@ function GoalsPage({ language }: Props) {
                   aria-valuemin={0}
                   aria-valuemax={100}
                 >
-                  <div style={{ width: `${goal.progress}%` }} />
+                  <div
+                    style={{ width: `${goal.progress}%` }}
+                  />
                 </div>
 
                 <div className="goal-meta">
@@ -562,6 +622,7 @@ function GoalsPage({ language }: Props) {
                   >
                     {text.editButton}
                   </button>
+
                   <button
                     type="button"
                     className="delete"
